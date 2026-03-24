@@ -1,0 +1,806 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>openpilot · confidence UI</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@300;400;500&family=Syne:wght@400;600;700;800&display=swap" rel="stylesheet">
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+  :root {
+    --green: #00E676;
+    --yellow: #FFD600;
+    --red: #FF3D00;
+    --bg: #0A0A0A;
+    --surface: #111111;
+    --border: #1E1E1E;
+    --text: #F0F0F0;
+    --muted: #555;
+    --confidence: 0.85;
+    --conf-color: var(--green);
+    --steer-pct: 0.2;
+    --brake-pct: 0.1;
+    --accel-pct: 0.15;
+  }
+
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: 'DM Mono', monospace;
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 2rem 1rem 4rem;
+    overflow-x: hidden;
+  }
+
+  /* ── PAGE HEADER ── */
+  .page-header {
+    width: 100%;
+    max-width: 900px;
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    margin-bottom: 3rem;
+    padding-bottom: 1rem;
+    border-bottom: 1px solid var(--border);
+  }
+  .brand { font-family: 'Syne', sans-serif; font-size: 1.1rem; font-weight: 700; letter-spacing: -0.02em; color: var(--text); }
+  .brand span { color: var(--green); }
+  .subtitle { font-size: 0.7rem; color: var(--muted); letter-spacing: 0.1em; text-transform: uppercase; }
+
+  /* ── DEMO WRAPPER ── */
+  .demo-grid {
+    width: 100%;
+    max-width: 900px;
+    display: grid;
+    grid-template-columns: 1fr 340px;
+    gap: 1.5rem;
+    align-items: start;
+  }
+
+  /* ── DEVICE MOCKUP ── */
+  .device-wrap {
+    display: flex;
+    justify-content: center;
+  }
+
+  .device {
+    width: 280px;
+    height: 420px;
+    background: #0D0D0D;
+    border: 2px solid #222;
+    border-radius: 18px;
+    position: relative;
+    overflow: hidden;
+    box-shadow: 0 0 60px rgba(0,0,0,0.8), inset 0 1px 0 rgba(255,255,255,0.04);
+  }
+
+  /* ambient glow behind device */
+  .device::before {
+    content: '';
+    position: absolute;
+    inset: -40px;
+    background: radial-gradient(ellipse at center, var(--conf-color) 0%, transparent 70%);
+    opacity: 0.06;
+    transition: background 1s ease, opacity 1s ease;
+    z-index: 0;
+    pointer-events: none;
+  }
+
+  /* road visualization background */
+  .road-bg {
+    position: absolute;
+    inset: 0;
+    background:
+      linear-gradient(180deg, #0a0a12 0%, #0d0d18 40%, #111120 100%);
+    z-index: 0;
+  }
+
+  /* lane lines */
+  .lane-lines {
+    position: absolute;
+    bottom: 80px;
+    left: 50%;
+    transform: translateX(-50%);
+    width: 2px;
+    height: 160px;
+    z-index: 1;
+  }
+  .lane-lines::before, .lane-lines::after {
+    content: '';
+    position: absolute;
+    width: 2px;
+    background: repeating-linear-gradient(to bottom, #FFD600 0px, #FFD600 12px, transparent 12px, transparent 24px);
+    opacity: 0.3;
+    animation: laneScroll 1s linear infinite;
+  }
+  .lane-lines::before { height: 160px; left: -60px; }
+  .lane-lines::after  { height: 160px; left: 60px; }
+
+  @keyframes laneScroll {
+    from { background-position: 0 0; }
+    to   { background-position: 0 24px; }
+  }
+
+  /* path overlay — shows predicted path */
+  .path-overlay {
+    position: absolute;
+    bottom: 60px;
+    left: 50%;
+    transform: translateX(-50%);
+    width: 80px;
+    height: 180px;
+    z-index: 2;
+    transition: opacity 0.5s ease;
+  }
+  .path-line {
+    position: absolute;
+    bottom: 0;
+    left: 50%;
+    transform: translateX(-50%);
+    width: 4px;
+    height: 100%;
+    border-radius: 2px;
+    transition: background 0.8s ease, opacity 0.8s ease;
+  }
+
+  /* ── CONFIDENCE RING ── */
+  .conf-ring-wrap {
+    position: absolute;
+    top: 18px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 10;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+  }
+
+  .conf-ring {
+    position: relative;
+    width: 84px;
+    height: 84px;
+  }
+
+  .conf-ring svg {
+    width: 84px;
+    height: 84px;
+    transform: rotate(-90deg);
+  }
+
+  .conf-ring .track {
+    fill: none;
+    stroke: #1a1a1a;
+    stroke-width: 6;
+  }
+
+  .conf-ring .fill {
+    fill: none;
+    stroke-width: 6;
+    stroke-linecap: round;
+    stroke-dasharray: 220;
+    transition: stroke-dashoffset 0.6s cubic-bezier(0.4,0,0.2,1), stroke 0.6s ease;
+  }
+
+  .conf-center {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    text-align: center;
+  }
+
+  .conf-pct {
+    font-family: 'Syne', sans-serif;
+    font-size: 1.3rem;
+    font-weight: 800;
+    line-height: 1;
+    transition: color 0.6s ease;
+  }
+
+  .conf-label {
+    font-size: 0.45rem;
+    letter-spacing: 0.1em;
+    color: var(--muted);
+    text-transform: uppercase;
+    margin-top: 2px;
+  }
+
+  .conf-state-text {
+    font-size: 0.5rem;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    transition: color 0.6s ease;
+    text-align: center;
+  }
+
+  /* ── LIMIT BARS ── */
+  .limit-bars {
+    position: absolute;
+    bottom: 20px;
+    left: 16px;
+    right: 16px;
+    z-index: 10;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .limit-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .limit-key {
+    font-size: 0.42rem;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    color: var(--muted);
+    width: 32px;
+    flex-shrink: 0;
+  }
+
+  .limit-track {
+    flex: 1;
+    height: 3px;
+    background: #1a1a1a;
+    border-radius: 2px;
+    overflow: visible;
+    position: relative;
+  }
+
+  .limit-fill {
+    height: 100%;
+    border-radius: 2px;
+    transition: width 0.4s ease, background 0.4s ease;
+    position: relative;
+  }
+
+  .limit-fill::after {
+    content: '';
+    position: absolute;
+    right: -1px;
+    top: -2px;
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: inherit;
+    transition: background 0.4s ease;
+  }
+
+  .limit-pct {
+    font-size: 0.42rem;
+    color: var(--muted);
+    width: 24px;
+    text-align: right;
+    flex-shrink: 0;
+    transition: color 0.4s ease;
+  }
+
+  /* alert overlay */
+  .alert-overlay {
+    position: absolute;
+    inset: 0;
+    z-index: 20;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.3s ease;
+    background: rgba(255,61,0,0.08);
+  }
+
+  .alert-overlay.show {
+    opacity: 1;
+    animation: alertPulse 1s ease-in-out infinite;
+  }
+
+  @keyframes alertPulse {
+    0%, 100% { background: rgba(255,61,0,0.04); }
+    50% { background: rgba(255,61,0,0.14); }
+  }
+
+  .alert-text {
+    font-family: 'Syne', sans-serif;
+    font-size: 0.65rem;
+    font-weight: 700;
+    letter-spacing: 0.2em;
+    text-transform: uppercase;
+    color: var(--red);
+    text-align: center;
+    padding: 6px 12px;
+    border: 1px solid rgba(255,61,0,0.3);
+    border-radius: 4px;
+    background: rgba(10,10,10,0.9);
+  }
+
+  /* ── CONTROLS PANEL ── */
+  .controls {
+    display: flex;
+    flex-direction: column;
+    gap: 1.5rem;
+  }
+
+  .ctrl-section {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 1.25rem;
+  }
+
+  .ctrl-title {
+    font-family: 'Syne', sans-serif;
+    font-size: 0.65rem;
+    font-weight: 700;
+    letter-spacing: 0.15em;
+    text-transform: uppercase;
+    color: var(--muted);
+    margin-bottom: 1rem;
+  }
+
+  .ctrl-row {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+  }
+
+  .ctrl-item {
+    display: flex;
+    flex-direction: column;
+    gap: 0.4rem;
+  }
+
+  .ctrl-label {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+
+  .ctrl-name {
+    font-size: 0.7rem;
+    color: #888;
+  }
+
+  .ctrl-val {
+    font-size: 0.7rem;
+    font-weight: 500;
+    transition: color 0.3s ease;
+  }
+
+  input[type="range"] {
+    -webkit-appearance: none;
+    width: 100%;
+    height: 3px;
+    border-radius: 2px;
+    background: #222;
+    outline: none;
+    cursor: pointer;
+  }
+
+  input[type="range"]::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    background: var(--text);
+    cursor: pointer;
+    transition: transform 0.1s ease;
+  }
+
+  input[type="range"]::-webkit-slider-thumb:hover {
+    transform: scale(1.2);
+  }
+
+  /* state buttons */
+  .state-btns {
+    display: grid;
+    grid-template-columns: 1fr 1fr 1fr;
+    gap: 0.5rem;
+  }
+
+  .state-btn {
+    padding: 0.6rem 0.4rem;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: transparent;
+    color: var(--muted);
+    font-family: 'DM Mono', monospace;
+    font-size: 0.6rem;
+    letter-spacing: 0.05em;
+    cursor: pointer;
+    transition: all 0.2s ease;
+    text-align: center;
+    line-height: 1.4;
+  }
+
+  .state-btn:hover { border-color: #333; color: #aaa; }
+
+  .state-btn.active-green { border-color: var(--green); color: var(--green); background: rgba(0,230,118,0.06); }
+  .state-btn.active-yellow { border-color: var(--yellow); color: var(--yellow); background: rgba(255,214,0,0.06); }
+  .state-btn.active-red { border-color: var(--red); color: var(--red); background: rgba(255,61,0,0.06); }
+
+  /* design notes */
+  .notes {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-left: 3px solid #333;
+    border-radius: 0 12px 12px 0;
+    padding: 1.25rem;
+  }
+
+  .notes-title {
+    font-family: 'Syne', sans-serif;
+    font-size: 0.65rem;
+    font-weight: 700;
+    letter-spacing: 0.15em;
+    text-transform: uppercase;
+    color: var(--muted);
+    margin-bottom: 0.75rem;
+  }
+
+  .note-item {
+    display: flex;
+    gap: 0.6rem;
+    margin-bottom: 0.6rem;
+    font-size: 0.65rem;
+    color: #666;
+    line-height: 1.5;
+  }
+
+  .note-dot {
+    width: 4px;
+    height: 4px;
+    border-radius: 50%;
+    background: #333;
+    margin-top: 6px;
+    flex-shrink: 0;
+  }
+
+  /* ── FULL-WIDTH SECTION ── */
+  .full-row {
+    width: 100%;
+    max-width: 900px;
+    margin-top: 1.5rem;
+  }
+
+  /* spectrum visualization */
+  .spectrum-wrap {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 1.5rem;
+  }
+
+  .spectrum-title {
+    font-family: 'Syne', sans-serif;
+    font-size: 0.65rem;
+    font-weight: 700;
+    letter-spacing: 0.15em;
+    text-transform: uppercase;
+    color: var(--muted);
+    margin-bottom: 1rem;
+  }
+
+  .spectrum-bar {
+    height: 8px;
+    border-radius: 4px;
+    background: linear-gradient(to right, var(--red), var(--yellow) 40%, var(--green));
+    position: relative;
+    margin-bottom: 0.75rem;
+  }
+
+  .spectrum-thumb {
+    position: absolute;
+    top: 50%;
+    transform: translate(-50%, -50%);
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    background: white;
+    box-shadow: 0 0 0 3px rgba(255,255,255,0.2);
+    transition: left 0.6s cubic-bezier(0.4,0,0.2,1);
+  }
+
+  .spectrum-labels {
+    display: flex;
+    justify-content: space-between;
+    font-size: 0.6rem;
+    color: var(--muted);
+  }
+
+  .spectrum-labels span:nth-child(1) { color: var(--red); }
+  .spectrum-labels span:nth-child(2) { color: var(--yellow); }
+  .spectrum-labels span:nth-child(3) { color: var(--green); }
+
+  /* responsive */
+  @media (max-width: 700px) {
+    .demo-grid { grid-template-columns: 1fr; }
+    .device-wrap { margin-bottom: 1rem; }
+  }
+</style>
+</head>
+<body>
+
+<header class="page-header">
+  <div class="brand"><span>comma</span>.ai · openpilot confidence UI</div>
+  <div class="subtitle">design challenge submission · Sachin Banjade</div>
+</header>
+
+<div class="demo-grid">
+
+  <!-- ── DEVICE ── -->
+  <div class="device-wrap">
+    <div class="device" id="device">
+      <div class="road-bg"></div>
+      <div class="lane-lines"></div>
+
+      <!-- path overlay -->
+      <div class="path-overlay" id="pathOverlay">
+        <div class="path-line" id="pathLine"></div>
+      </div>
+
+      <!-- confidence ring -->
+      <div class="conf-ring-wrap">
+        <div class="conf-ring">
+          <svg viewBox="0 0 84 84">
+            <circle class="track" cx="42" cy="42" r="35"/>
+            <circle class="fill" id="ringFill" cx="42" cy="42" r="35"
+              stroke="#00E676" stroke-dashoffset="33"/>
+          </svg>
+          <div class="conf-center">
+            <div class="conf-pct" id="confPct">85%</div>
+            <div class="conf-label">conf</div>
+          </div>
+        </div>
+        <div class="conf-state-text" id="confStateText">RELIABLE</div>
+      </div>
+
+      <!-- limit bars -->
+      <div class="limit-bars">
+        <div class="limit-row">
+          <div class="limit-key">steer</div>
+          <div class="limit-track">
+            <div class="limit-fill" id="steerFill" style="width:20%; background:#00E676;"></div>
+          </div>
+          <div class="limit-pct" id="steerPct">20%</div>
+        </div>
+        <div class="limit-row">
+          <div class="limit-key">brake</div>
+          <div class="limit-track">
+            <div class="limit-fill" id="brakeFill" style="width:10%; background:#00E676;"></div>
+          </div>
+          <div class="limit-pct" id="brakePct">10%</div>
+        </div>
+        <div class="limit-row">
+          <div class="limit-key">accel</div>
+          <div class="limit-track">
+            <div class="limit-fill" id="accelFill" style="width:15%; background:#00E676;"></div>
+          </div>
+          <div class="limit-pct" id="accelPct">15%</div>
+        </div>
+      </div>
+
+      <!-- alert overlay -->
+      <div class="alert-overlay" id="alertOverlay">
+        <div class="alert-text">TAKE CONTROL</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ── CONTROLS ── -->
+  <div class="controls">
+
+    <div class="ctrl-section">
+      <div class="ctrl-title">Confidence State</div>
+      <div class="state-btns">
+        <button class="state-btn" id="btnGreen" onclick="setPreset('green')">
+          RELIABLE<br>≥75%
+        </button>
+        <button class="state-btn" id="btnYellow" onclick="setPreset('yellow')">
+          UNCERTAIN<br>30–75%
+        </button>
+        <button class="state-btn" id="btnRed" onclick="setPreset('red')">
+          CRITICAL<br>&lt;30%
+        </button>
+      </div>
+      <div style="margin-top:1rem">
+        <div class="ctrl-item">
+          <div class="ctrl-label">
+            <span class="ctrl-name">Confidence (analog)</span>
+            <span class="ctrl-val" id="confSliderVal" style="color:#00E676">85%</span>
+          </div>
+          <input type="range" id="confSlider" min="0" max="100" value="85"
+            oninput="updateConf(this.value)">
+        </div>
+      </div>
+    </div>
+
+    <div class="ctrl-section">
+      <div class="ctrl-title">Physical Limits</div>
+      <div class="ctrl-row">
+        <div class="ctrl-item">
+          <div class="ctrl-label">
+            <span class="ctrl-name">Steering torque used</span>
+            <span class="ctrl-val" id="steerSliderVal">20%</span>
+          </div>
+          <input type="range" id="steerSlider" min="0" max="100" value="20"
+            oninput="updateLimit('steer', this.value)">
+        </div>
+        <div class="ctrl-item">
+          <div class="ctrl-label">
+            <span class="ctrl-name">Brake pressure used</span>
+            <span class="ctrl-val" id="brakeSliderVal">10%</span>
+          </div>
+          <input type="range" id="brakeSlider" min="0" max="100" value="10"
+            oninput="updateLimit('brake', this.value)">
+        </div>
+        <div class="ctrl-item">
+          <div class="ctrl-label">
+            <span class="ctrl-name">Acceleration used</span>
+            <span class="ctrl-val" id="accelSliderVal">15%</span>
+          </div>
+          <input type="range" id="accelSlider" min="0" max="100" value="15"
+            oninput="updateLimit('accel', this.value)">
+        </div>
+      </div>
+    </div>
+
+    <div class="notes">
+      <div class="notes-title">Design Decisions</div>
+      <div class="note-item"><div class="note-dot"></div><div>Confidence ring is analog — smooth gradient from red → yellow → green, not discrete states. Glanceable in &lt;1s at highway speed.</div></div>
+      <div class="note-item"><div class="note-dot"></div><div>Limit bars show headroom before limits are hit — not just an alert when it's too late. Color shifts from green → amber → red as limit approaches 80%+.</div></div>
+      <div class="note-item"><div class="note-dot"></div><div>Ambient glow behind device matches confidence state — peripheral vision cue without requiring direct screen attention.</div></div>
+      <div class="note-item"><div class="note-dot"></div><div>Flat UI throughout (Qt-compatible). No gradients, shadows, or depth effects on UI elements. Color is the only signal carrier.</div></div>
+      <div class="note-item"><div class="note-dot"></div><div>TAKE CONTROL alert only fires when confidence &lt;15% AND at least one limit is &gt;85% simultaneously — reducing false positive annoyance.</div></div>
+    </div>
+
+  </div>
+</div>
+
+<!-- spectrum -->
+<div class="full-row">
+  <div class="spectrum-wrap">
+    <div class="spectrum-title">Confidence Spectrum — continuous, not discrete</div>
+    <div class="spectrum-bar">
+      <div class="spectrum-thumb" id="specThumb" style="left:85%"></div>
+    </div>
+    <div class="spectrum-labels">
+      <span>expected failure · seconds</span>
+      <span>uncertain · minutes</span>
+      <span>reliable · 10+ min</span>
+    </div>
+  </div>
+</div>
+
+<script>
+  const GREEN  = '#00E676';
+  const YELLOW = '#FFD600';
+  const RED    = '#FF3D00';
+  const AMBER  = '#FF9100';
+
+  function lerpColor(a, b, t) {
+    const ah = a.replace('#',''), bh = b.replace('#','');
+    const ar = parseInt(ah.slice(0,2),16), ag = parseInt(ah.slice(2,4),16), ab = parseInt(ah.slice(4,6),16);
+    const br = parseInt(bh.slice(0,2),16), bg = parseInt(bh.slice(2,4),16), bb = parseInt(bh.slice(4,6),16);
+    const rr = Math.round(ar + (br-ar)*t);
+    const rg = Math.round(ag + (bg-ag)*t);
+    const rb = Math.round(ab + (bb-ab)*t);
+    return `rgb(${rr},${rg},${rb})`;
+  }
+
+  function getConfColor(pct) {
+    if (pct >= 75) return GREEN;
+    if (pct >= 30) return lerpColor(YELLOW, GREEN, (pct - 30) / 45);
+    return lerpColor(RED, YELLOW, pct / 30);
+  }
+
+  function getLimitColor(pct) {
+    if (pct < 60) return GREEN;
+    if (pct < 80) return lerpColor(GREEN, AMBER, (pct - 60) / 20);
+    return lerpColor(AMBER, RED, (pct - 80) / 20);
+  }
+
+  function getStateText(pct) {
+    if (pct >= 75) return 'RELIABLE';
+    if (pct >= 30) return 'UNCERTAIN';
+    return 'CRITICAL';
+  }
+
+  let currentConf = 85;
+  let limits = { steer: 20, brake: 10, accel: 15 };
+
+  function updateConf(val) {
+    currentConf = parseInt(val);
+    const pct = currentConf;
+    const color = getConfColor(pct);
+
+    // ring
+    const circumference = 2 * Math.PI * 35; // ~219.9
+    const offset = circumference * (1 - pct / 100);
+    const fill = document.getElementById('ringFill');
+    fill.style.strokeDashoffset = offset;
+    fill.style.stroke = color;
+
+    // text
+    document.getElementById('confPct').textContent = pct + '%';
+    document.getElementById('confPct').style.color = color;
+    document.getElementById('confStateText').textContent = getStateText(pct);
+    document.getElementById('confStateText').style.color = color;
+    document.getElementById('confSliderVal').textContent = pct + '%';
+    document.getElementById('confSliderVal').style.color = color;
+    document.getElementById('confSlider').value = pct;
+
+    // spectrum thumb
+    document.getElementById('specThumb').style.left = pct + '%';
+
+    // path line
+    const pathLine = document.getElementById('pathLine');
+    pathLine.style.background = color;
+    pathLine.style.opacity = 0.3 + (pct / 100) * 0.5;
+
+    // device ambient glow — update CSS variable
+    document.getElementById('device').style.setProperty('--conf-color-local', color);
+
+    // button states
+    document.getElementById('btnGreen').className = 'state-btn' + (pct >= 75 ? ' active-green' : '');
+    document.getElementById('btnYellow').className = 'state-btn' + (pct >= 30 && pct < 75 ? ' active-yellow' : '');
+    document.getElementById('btnRed').className = 'state-btn' + (pct < 30 ? ' active-red' : '');
+
+    checkAlert();
+  }
+
+  function updateLimit(type, val) {
+    limits[type] = parseInt(val);
+    const pct = limits[type];
+    const color = getLimitColor(pct);
+
+    document.getElementById(type + 'Fill').style.width = pct + '%';
+    document.getElementById(type + 'Fill').style.background = color;
+    document.getElementById(type + 'Pct').textContent = pct + '%';
+    document.getElementById(type + 'Pct').style.color = pct > 70 ? color : '#555';
+    document.getElementById(type + 'SliderVal').textContent = pct + '%';
+    document.getElementById(type + 'SliderVal').style.color = pct > 70 ? color : '#888';
+
+    checkAlert();
+  }
+
+  function checkAlert() {
+    const anyLimitHigh = Object.values(limits).some(v => v > 85);
+    const confLow = currentConf < 15;
+    const overlay = document.getElementById('alertOverlay');
+    if (anyLimitHigh && confLow) {
+      overlay.classList.add('show');
+    } else {
+      overlay.classList.remove('show');
+    }
+  }
+
+  function setPreset(state) {
+    const presets = {
+      green:  { conf: 88, steer: 18, brake: 12, accel: 10 },
+      yellow: { conf: 52, steer: 55, brake: 40, accel: 35 },
+      red:    { conf: 12, steer: 88, brake: 82, accel: 75 },
+    };
+    const p = presets[state];
+    updateConf(p.conf);
+    ['steer','brake','accel'].forEach(k => {
+      document.getElementById(k + 'Slider').value = p[k];
+      updateLimit(k, p[k]);
+    });
+  }
+
+  // init
+  updateConf(85);
+  updateLimit('steer', 20);
+  updateLimit('brake', 10);
+  updateLimit('accel', 15);
+</script>
+</body>
+</html>

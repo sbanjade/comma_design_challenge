@@ -2,7 +2,7 @@
 
 **comma.ai design challenge submission — Sachin Banjade**
 
-🔗 **[Live Demo](https://sbanjade.github.io/openpilot-confidence-ui)**
+🔗 **[Live Demo](https://github.com/sbanjade/comma_design_challenge)**
 
 ---
 
